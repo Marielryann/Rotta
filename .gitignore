@@ -1,0 +1,9 @@
+# Segredos
+.env
+
+# Ambiente virtual do Python
+.venv/
+
+# Cache do Python
+__pycache__/
+*.pyc
