@@ -1,9 +1,9 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from app.database import buscar_todos
 
 router = APIRouter(tags=["Rotas"])
 
-# a ordem vem desta lista fechada, nunca direto do que o usuário digita
+# A ordem vem desta lista fechada, nunca direto do que o usuário digita
 ORDENACAO = {
     "sustentavel": "emissao_g_co2, custo_rs, tempo_min",
     "custo": "custo_rs, tempo_min, emissao_g_co2",
@@ -11,13 +11,113 @@ ORDENACAO = {
 }
 
 
+def _buscar_rede_mapa(modais: str | None = None, linha: str | None = None) -> dict:
+    filtros_linha = ["l.ativa = TRUE"]
+    params_linha: list = []
+
+    if modais:
+        lista_modais = [m.strip().lower() for m in modais.split(",") if m.strip()]
+        if lista_modais:
+            placeholders = ", ".join(["%s"] * len(lista_modais))
+            filtros_linha.append(f"LOWER(m.nome) IN ({placeholders})")
+            params_linha.extend(lista_modais)
+
+    if linha and linha.strip():
+        filtros_linha.append("(LOWER(l.codigo) = %s OR LOWER(l.nome) LIKE %s)")
+        termo = linha.strip().lower()
+        params_linha.extend([termo, f"%{termo}%"])
+
+    sql_linhas = f"""
+        SELECT l.id_linha, l.codigo, l.nome, LOWER(m.nome) AS modal
+        FROM linha l
+        JOIN modal m ON m.id_modal = l.id_modal
+        WHERE {" AND ".join(filtros_linha)}
+        ORDER BY l.codigo
+    """
+    linhas = buscar_todos(sql_linhas, tuple(params_linha))
+
+    rotas = []
+    for item in linhas:
+        sql_coords = """
+            SELECT p.latitude, p.longitude
+            FROM itinerario it
+            JOIN ponto p ON p.id_ponto = it.id_ponto
+            WHERE it.id_linha = %s
+            ORDER BY it.ordem ASC
+        """
+        pontos_rota = buscar_todos(sql_coords, (item["id_linha"],))
+        coords = [
+            [float(p["latitude"]), float(p["longitude"])]
+            for p in pontos_rota
+        ]
+        if len(coords) >= 2:
+            rotas.append({
+                "id": item["id_linha"],
+                "codigo": item["codigo"],
+                "nome": item["nome"],
+                "modal": item["modal"],
+                "coords": coords,
+            })
+
+    sql_integracoes = """
+        SELECT p.id_ponto, p.nome, p.bairro, p.cidade,
+               p.latitude AS lat, p.longitude AS lng,
+               GROUP_CONCAT(DISTINCT LOWER(m.nome) ORDER BY m.nome SEPARATOR ',') AS modais_str
+        FROM ponto p
+        LEFT JOIN itinerario it ON it.id_ponto = p.id_ponto
+        LEFT JOIN linha l ON l.id_linha = it.id_linha AND l.ativa = TRUE
+        LEFT JOIN modal m ON m.id_modal = l.id_modal
+        WHERE p.integracao_sei = TRUE
+           OR p.tipo_ponto IN ('TERMINAL_INTEGRADO', 'ESTACAO_METRO', 'ESTACAO_BRT')
+        GROUP BY p.id_ponto, p.nome, p.bairro, p.cidade, p.latitude, p.longitude
+        ORDER BY p.nome
+    """
+    rows_integracoes = buscar_todos(sql_integracoes)
+
+    integracoes = []
+    for row in rows_integracoes:
+        modais_lista = [
+            m.strip() for m in (row.get("modais_str") or "").split(",") if m.strip()
+        ]
+        integracoes.append({
+            "nome": row["nome"],
+            "bairroOuCidade": f"{row['bairro']}, {row['cidade']}",
+            "lat": float(row["lat"]),
+            "lng": float(row["lng"]),
+            "modais": modais_lista,
+        })
+
+    return {
+        "rotas": rotas,
+        "integracoes": integracoes,
+    }
+
+
 @router.get("/rotas")
-def buscar_rotas(origem: str, destino: str, ordenar: str = "sustentavel"):
+def buscar_rotas(
+    origem: str | None = Query(default=None),
+    destino: str | None = Query(default=None),
+    modais: str | None = Query(default=None),
+    linha: str | None = Query(default=None),
+    linhas: str | None = Query(default=None),
+    ordenar: str = Query(default="sustentavel"),
+):
     if ordenar not in ORDENACAO:
         raise HTTPException(
             status_code=400,
             detail="ordenar deve ser: sustentavel, custo ou tempo",
         )
+
+    # Modo mapa / filtro geral (quando origem e destino não são informados)
+    if not origem and not destino:
+        return _buscar_rede_mapa(modais=modais, linha=linha or linhas)
+
+    if not origem or not destino:
+        raise HTTPException(
+            status_code=400,
+            detail="Informe origem e destino juntos para buscar rota direta",
+        )
+
     if origem == destino:
         raise HTTPException(
             status_code=400,
@@ -32,8 +132,10 @@ def buscar_rotas(origem: str, destino: str, ordenar: str = "sustentavel"):
                    ABS(it_d.minutos_desde_origem - it_o.minutos_desde_origem) AS tempo_min,
                    ABS(it_d.ordem - it_o.ordem) AS qtd_paradas,
                    IF(it_d.ordem > it_o.ordem, 'ida', 'volta') AS sentido,
-                   ST_Distance_Sphere(POINT(po.longitude, po.latitude),
-                                      POINT(pd.longitude, pd.latitude)) / 1000 AS km_reta,
+                   ST_Distance_Sphere(
+                       ST_SRID(POINT(po.longitude, po.latitude), 4326),
+                       ST_SRID(POINT(pd.longitude, pd.latitude), 4326)
+                   ) / 1000 AS km_reta,
                    (po.integracao_sei OR pd.integracao_sei) AS integra_sei
             FROM ponto po
             JOIN itinerario it_o ON it_o.id_ponto = po.id_ponto

@@ -7,10 +7,18 @@
   async function buscarRede({ modais = [], linha = "", origem = "", destino = "" } = {}) {
     const params = new URLSearchParams();
 
-    if (modais.length) params.set("modais", modais.join(","));
-    if (linha) params.set("linha", linha);
-    if (origem) params.set("origem", origem);
-    if (destino) params.set("destino", destino);
+    if (Array.isArray(modais) && modais.length) {
+      params.set("modais", modais.join(","));
+    }
+    if (linha && linha.trim()) {
+      params.set("linha", linha.trim());
+    }
+    if (origem && origem.trim()) {
+      params.set("origem", origem.trim());
+    }
+    if (destino && destino.trim()) {
+      params.set("destino", destino.trim());
+    }
 
     const queryString = params.toString();
     const url = `${API_BASE_URL}/api/rotas${queryString ? `?${queryString}` : ""}`;

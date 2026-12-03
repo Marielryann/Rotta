@@ -64,6 +64,55 @@ function currentScreen() {
   return SCREEN_IDS.includes(requested) ? requested : "welcome";
 }
 
+function setApiStatus(label) {
+  const badge = document.querySelector("#api-status-badge, [data-api-status]");
+  if (badge) {
+    badge.textContent = label;
+  }
+}
+
+async function syncMap() {
+  if (!window.RottaMap || typeof window.RottaMap.renderizarRede !== "function") {
+    return;
+  }
+
+  if (window.RottaAPI && typeof window.RottaAPI.buscarRede === "function") {
+    try {
+      const dados = await window.RottaAPI.buscarRede({
+        modais: state.route.modes,
+        origem: state.route.origin,
+        destino: state.route.destination
+      });
+
+      const temRotas = Array.isArray(dados?.rotas) && dados.rotas.length > 0;
+      const temIntegracoes = Array.isArray(dados?.integracoes) && dados.integracoes.length > 0;
+
+      if (temRotas || temIntegracoes) {
+        setApiStatus("API conectada");
+        window.RottaMap.renderizarRede({
+          rotas: dados.rotas || [],
+          integracoes: dados.integracoes || [],
+          modaisSelecionados: state.route.modes,
+          mostrarIntegracoes: true
+        });
+        return;
+      }
+
+      setApiStatus("API sem dados (exemplo)");
+    } catch (error) {
+      setApiStatus("API offline (exemplo)");
+      console.warn("API indisponível ou sem dados no momento, exibindo fallback local:", error);
+    }
+  } else {
+    setApiStatus("Modo local");
+  }
+
+  window.RottaMap.renderizarRede({
+    modaisSelecionados: state.route.modes,
+    mostrarIntegracoes: true
+  });
+}
+
 function render() {
   const screen = currentScreen();
   const renderer = window.RottaPages?.[PAGE_RENDERERS[screen]];
@@ -82,6 +131,8 @@ function render() {
     if (active) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   });
+
+  syncMap();
 }
 
 function navigate(screen) {
@@ -178,6 +229,7 @@ function handleClick(event) {
 function handleChange(event) {
   if (event.target.matches('input[name="mode"]')) {
     state.route.modes = selectedModes(event.target.form || screenRoot);
+    syncMap();
   }
 
   if (event.target.id === "incident-photo") {

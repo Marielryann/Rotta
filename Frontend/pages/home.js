@@ -21,7 +21,7 @@ window.RottaPages.home = ({ state, ui }) => {
           <section class="panel map-card" aria-labelledby="home-map-title">
             <div class="section-heading">
               <div><p class="section-kicker">SEU MAPA</p><h2 id="home-map-title">Visualização do trajeto</h2></div>
-              <span class="status-pill">Aguardando API</span>
+              <span class="status-pill" id="api-status-badge" data-api-status>Aguardando API</span>
             </div>
             ${mapPlaceholder("Mapa do início")}
           </section>
